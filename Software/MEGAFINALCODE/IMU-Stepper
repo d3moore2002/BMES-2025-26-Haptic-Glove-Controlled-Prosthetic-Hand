@@ -1,0 +1,120 @@
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+
+Adafruit_MPU6050 mpu;
+
+const int   stepPin        = 5;
+const int   dirPin         = 2;
+const int   enPin          = 8;
+const int   STEP_DELAY_US  = 500;
+const int   MAX_STEPS      = 400;
+const float TILT_DEADZONE  = 0.8;
+const unsigned long IMU_INTERVAL_US = 2000; // Read IMU every 2ms
+
+// ── Stepper state ──────────────────────────────────────────
+int  stepsRemaining  = 0;
+bool stepPinHigh     = false;
+unsigned long lastStepTime  = 0;
+unsigned long lastIMUTime   = 0;
+
+// ── IMU helpers ────────────────────────────────────────────
+bool initIMU() {
+  if (!mpu.begin()) return false;
+  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setGyroRange(MPU6050_RANGE_500_DEG);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+  return true;
+}
+
+void recoverI2C() {
+  pinMode(SCL, OUTPUT);
+  for (int i = 0; i < 9; i++) {
+    digitalWrite(SCL, HIGH); delayMicroseconds(5);
+    digitalWrite(SCL, LOW);  delayMicroseconds(5);
+  }
+  Wire.end();
+  delay(50);
+  Wire.begin();
+}
+
+void enableMotor()  { digitalWrite(enPin, LOW);  }
+void disableMotor() { digitalWrite(enPin, HIGH); }
+
+// ── Queue steps from IMU reading (non-blocking) ────────────
+void queueSteps(float accelX) {
+  if (abs(accelX) < TILT_DEADZONE) {
+    stepsRemaining = 0;
+    disableMotor();
+    return;
+  }
+
+  enableMotor();
+  digitalWrite(dirPin, accelX > 0 ? HIGH : LOW); // flip HIGH/LOW if direction is wrong
+
+  stepsRemaining = (int)map((long)(abs(accelX) * 100),
+                            (long)(TILT_DEADZONE * 100), 980,
+                            1, MAX_STEPS);
+  stepsRemaining = constrain(stepsRemaining, 1, MAX_STEPS);
+}
+
+// ── Tick one step pulse if due (call every loop) ──────────
+void tickStepper() {
+  if (stepsRemaining == 0) return;
+
+  unsigned long now = micros();
+  if (now - lastStepTime < STEP_DELAY_US) return;  // not yet time
+  lastStepTime = now;
+
+  if (!stepPinHigh) {
+    digitalWrite(stepPin, HIGH);
+    stepPinHigh = true;
+  } else {
+    digitalWrite(stepPin, LOW);
+    stepPinHigh = false;
+    stepsRemaining--;                               // count complete steps only
+  }
+}
+
+// ──────────────────────────────────────────────────────────
+void setup() {
+  Serial.begin(115200);
+  Wire.begin();
+
+  pinMode(stepPin, OUTPUT);
+  pinMode(dirPin,  OUTPUT);
+  pinMode(enPin,   OUTPUT);
+  disableMotor();
+
+  Serial.println("Initialising MPU6050...");
+  if (!initIMU()) {
+    Serial.println("Failed to find MPU6050 chip");
+    while (1) delay(10);
+  }
+  Serial.println("Setup complete.\n");
+}
+
+// ──────────────────────────────────────────────────────────
+void loop() {
+  unsigned long now = micros();
+
+  // ── Read IMU on its own interval ───────────────────────
+  if (now - lastIMUTime >= IMU_INTERVAL_US) {
+    lastIMUTime = now;
+
+    sensors_event_t a, g, temp;
+    if (!mpu.getEvent(&a, &g, &temp)) {
+      Serial.println("IMU read failed — recovering...");
+      recoverI2C();
+      if (!initIMU()) Serial.println("Re-init failed");
+      return;
+    }
+
+    Serial.print("gyroX: ");
+    Serial.println(g.gyro.x, 3);
+
+    queueSteps(g.gyro.x);
+  }
+
+  // ── Always tick stepper, independent of IMU reads ──────
+  tickStepper();
+}
