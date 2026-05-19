@@ -1,0 +1,67 @@
+#include <Servo.h>
+
+// ============================================================================
+// TABLE 1: PIN CONFIGURATIONS
+// ============================================================================
+// Index:              0    1    2    3    4
+const int FLEX_PINS[]  = {A0,  A1,  A2,  A3,  A4};  
+const int SERVO_PINS[] = {11,  10,   9,   6,   5};  // Added digital PWM pins 6 and 5
+
+// ============================================================================
+// TABLE 2: RESISTANCE - ROTATION CALIBRATION VALUES
+// Format per row: { Straight Resistance, Bend Resistance, Min Servo Angle, Max Servo Angle }
+// ============================================================================
+const float CALIBRATION[][4] = {
+  {60000.0, 14000.0, 0.0, 180.0}, 
+  {65000.0, 15000.0, 0.0, 180.0}, 
+  {71000.0, 19000.0, 0.0, 180.0},
+  {65000.0, 15000.0, 0.0, 180.0}, // Placeholder calibration for Flex 4 -> Servo 4
+  {65000.0, 15000.0, 0.0, 180.0}  // Placeholder calibration for Flex 5 -> Servo 5
+};
+
+const float VCC = 4.98;         
+const float R_DIV = 47500.0;     
+const int NUM_CONNECTIONS = 5;   // Scale factor updated to 5
+
+Servo servos[NUM_CONNECTIONS];
+
+void setup() {
+  Serial.begin(9600);
+  
+  for (int i = 0; i < NUM_CONNECTIONS; i++) {
+    pinMode(FLEX_PINS[i], INPUT);
+    servos[i].attach(SERVO_PINS[i]);
+    servos[i].write(CALIBRATION[i][2]); 
+  }
+}
+
+void loop() {
+  Serial.println("\n--- Flex Sensor Live Test ---");
+  Serial.println("Flex Sensor + Pin\tResistance Value (ohms)");
+  Serial.println("------------------------------------------------");
+
+  for (int i = 0; i < NUM_CONNECTIONS; i++) {
+    int adcVal = analogRead(FLEX_PINS[i]);
+    float vOut = adcVal * VCC / 1023.0;
+    if (vOut <= 0.0) vOut = 0.001; 
+    
+    float resistance = R_DIV * (VCC / vOut - 1.0);
+
+    // FUNCTION 1: Output data to Serial Monitor in tabular format
+    Serial.print("Flex ");
+    Serial.print(i + 1);
+    Serial.print(" (A");
+    Serial.print(i);
+    Serial.print(")\t\t");
+    Serial.print(resistance, 1); 
+    Serial.println(" ohms");
+
+    // FUNCTION 2: Rotate servos a proportional amount
+    float targetAngle = map(resistance, CALIBRATION[i][0], CALIBRATION[i][1], CALIBRATION[i][2], CALIBRATION[i][3]);
+    targetAngle = constrain(targetAngle, CALIBRATION[i][2], CALIBRATION[i][3]);
+
+    servos[i].write(targetAngle);
+  }
+
+  delay(500); 
+}
