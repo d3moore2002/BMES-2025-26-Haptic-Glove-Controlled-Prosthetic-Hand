@@ -4,68 +4,62 @@
 // TABLE 1: PIN CONFIGURATIONS
 // ============================================================================
 // Index:              0    1    2
-const int FLEX_PINS[]  = {A0,  A1,  A2};  // Flex Sensor Pins (Analog Inputs) [cite: 1]
-const int SERVO_PINS[] = {11,  10,   9};  // Servo Motor Pins (Digital PWM Outputs) [cite: 1]
+const int FLEX_PINS[]  = {A0,  A1,  A2};  
+const int SERVO_PINS[] = {11,  10,   9};  
 
 // ============================================================================
 // TABLE 2: RESISTANCE - ROTATION CALIBRATION VALUES
 // Format per row: { Straight Resistance, Bend Resistance, Min Servo Angle, Max Servo Angle }
 // ============================================================================
 const float CALIBRATION[][4] = {
-  {60000.0, 14000.0, 0.0, 180.0}, // Connection 1: Flex 1 -> Servo 1 [cite: 5, 6, 25]
-  {65000.0, 15000.0, 0.0, 180.0}, // Connection 2: Flex 2 -> Servo 2 [cite: 7, 8, 25]
-  {71000.0, 19000.0, 0.0, 180.0}  // Connection 3: Flex 3 -> Servo 3 [cite: 9, 10, 25]
+  {60000.0, 14000.0, 0.0, 180.0}, 
+  {65000.0, 15000.0, 0.0, 180.0}, 
+  {71000.0, 19000.0, 0.0, 180.0}  
 };
 
-// Hardware Constants
-const float VCC = 4.98;         // Measured voltage of Arduino 5V line [cite: 3, 4]
-const float R_DIV = 47500.0;     // Measured resistance of fixed divider resistor [cite: 4, 5]
-const int NUM_CONNECTIONS = 3;   // Total number of sensor-servo pairs
+const float VCC = 4.98;         
+const float R_DIV = 47500.0;     
+const int NUM_CONNECTIONS = 3;   
 
 Servo servos[NUM_CONNECTIONS];
 
 void setup() {
-  Serial.begin(9600); [cite: 11]
+  Serial.begin(9600);
   
-  // Initialize all pins and servos dynamically based on your tables
   for (int i = 0; i < NUM_CONNECTIONS; i++) {
-    pinMode(FLEX_PINS[i], INPUT); [cite: 11, 12]
-    servos[i].attach(SERVO_PINS[i]); [cite: 12]
-    servos[i].write(CALIBRATION[i][2]); // Set to default minimum angle [cite: 12]
+    pinMode(FLEX_PINS[i], INPUT);
+    servos[i].attach(SERVO_PINS[i]);
+    servos[i].write(CALIBRATION[i][2]); 
   }
 }
 
 void loop() {
-  // Print Table Header to Serial Monitor
   Serial.println("\n--- Flex Sensor Live Test ---");
   Serial.println("Flex Sensor + Pin\tResistance Value (ohms)");
   Serial.println("------------------------------------------------");
 
   for (int i = 0; i < NUM_CONNECTIONS; i++) {
-    // Read ADC and convert to voltage
-    int adcVal = analogRead(FLEX_PINS[i]); [cite: 12, 17, 21]
-    float vOut = adcVal * VCC / 1023.0; [cite: 13, 17, 21]
-    if (vOut <= 0.0) vOut = 0.001; // Avoid division by zero [cite: 13, 18, 22]
+    int adcVal = analogRead(FLEX_PINS[i]);
+    float vOut = adcVal * VCC / 1023.0;
+    if (vOut <= 0.0) vOut = 0.001; 
     
-    // Calculate sensor resistance
-    float resistance = R_DIV * (VCC / vOut - 1.0); [cite: 14, 18, 22]
+    float resistance = R_DIV * (VCC / vOut - 1.0);
 
-    // FUNCTION 1: Output data to Serial Monitor in clean tabular format
+    // FUNCTION 1: Output data to Serial Monitor in tabular format
     Serial.print("Flex ");
     Serial.print(i + 1);
     Serial.print(" (A");
     Serial.print(i);
     Serial.print(")\t\t");
     Serial.print(resistance, 1); 
-    Serial.println(" ohms"); [cite: 14, 19, 23]
+    Serial.println(" ohms");
 
-    // FUNCTION 2: Map resistance to proportional servo rotation and constrain it
-    float targetAngle = map(resistance, CALIBRATION[i][0], CALIBRATION[i][1], CALIBRATION[i][2], CALIBRATION[i][3]); [cite: 15, 19, 23]
-    targetAngle = constrain(targetAngle, CALIBRATION[i][2], CALIBRATION[i][3]); [cite: 16, 20, 24]
+    // FUNCTION 2: Rotate servos a proportional amount
+    float targetAngle = map(resistance, CALIBRATION[i][0], CALIBRATION[i][1], CALIBRATION[i][2], CALIBRATION[i][3]);
+    targetAngle = constrain(targetAngle, CALIBRATION[i][2], CALIBRATION[i][3]);
 
-    // Drive the respective servo motor
-    servos[i].write(targetAngle); [cite: 25]
+    servos[i].write(targetAngle);
   }
 
-  delay(500); // 500ms sampling delay for smooth serial tracking [cite: 24]
+  delay(500); 
 }
