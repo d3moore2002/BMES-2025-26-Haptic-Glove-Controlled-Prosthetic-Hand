@@ -1,0 +1,198 @@
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+#include <Servo.h>
+
+// ════════════════════════════════════════════════════════════
+// 1. IMU & STEPPER MOTOR (WRIST) CONFIGURATION
+// ════════════════════════════════════════════════════════════
+Adafruit_MPU6050 mpu;
+
+const int   stepPin        = 5;
+const int   dirPin         = 2;
+const int   enPin          = 8;
+const int   STEP_DELAY_US  = 500;
+const int   MAX_STEPS      = 400;
+const float TILT_DEADZONE  = 0.8;
+const unsigned long IMU_INTERVAL_US = 2000; // Read IMU every 2ms
+
+int  stepsRemaining  = 0;
+bool stepPinHigh     = false;
+unsigned long lastStepTime  = 0;
+unsigned long lastIMUTime   = 0;
+
+// ════════════════════════════════════════════════════════════
+// 2. POTENTIOMETER & SERVO (THUMB) CONFIGURATION
+// ════════════════════════════════════════════════════════════
+const int potPin = A5;        // Changed from A1 to A5
+const int potServoPin = 12;   // Changed from 5 to 12
+
+const int POT_UNBENT = 0;     
+const int POT_BENT = 1023;    
+const int SERVO_UNBENT = 0;   
+const int SERVO_BENT = 180;   
+const float SERVO_MULTIPLIER = 1.0; 
+
+Servo thumbServo;
+
+// ════════════════════════════════════════════════════════════
+// 3. FLEX SENSORS & SERVOS (FINGERS) CONFIGURATION
+// ════════════════════════════════════════════════════════════
+const int NUM_CONNECTIONS = 5;
+const int FLEX_PINS[]  = {A0,  A1,  A2,  A3,  A4};  
+const int SERVO_PINS[] = {11,  10,   9,   6,   3}; // Changed pin 5 to 3
+
+// { Straight Resistance, Bend Resistance, Min Servo Angle, Max Servo Angle }
+const float CALIBRATION[][4] = {
+  {60000.0, 14000.0, 0.0, 180.0}, 
+  {65000.0, 15000.0, 0.0, 180.0}, 
+  {71000.0, 19000.0, 0.0, 180.0},
+  {65000.0, 15000.0, 0.0, 180.0}, 
+  {65000.0, 15000.0, 0.0, 180.0}  
+};
+
+const float VCC = 4.98;         
+const float R_DIV = 47500.0;     
+Servo flexServos[NUM_CONNECTIONS];
+
+// Timing variable for Analog reading (Flex + Pot)
+unsigned long lastAnalogTime = 0;
+
+// ════════════════════════════════════════════════════════════
+// HELPER FUNCTIONS (STEPPER & IMU)
+// ════════════════════════════════════════════════════════════
+bool initIMU() {
+  if (!mpu.begin()) return false;
+  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setGyroRange(MPU6050_RANGE_500_DEG);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+  return true;
+}
+
+void recoverI2C() {
+  pinMode(SCL, OUTPUT);
+  for (int i = 0; i < 9; i++) {
+    digitalWrite(SCL, HIGH); delayMicroseconds(5);
+    digitalWrite(SCL, LOW);  delayMicroseconds(5);
+  }
+  Wire.end();
+  delay(50);
+  Wire.begin();
+}
+
+void enableMotor()  { digitalWrite(enPin, LOW);  }
+void disableMotor() { digitalWrite(enPin, HIGH); }
+
+void queueSteps(float accelX) {
+  if (abs(accelX) < TILT_DEADZONE) {
+    stepsRemaining = 0;
+    disableMotor();
+    return;
+  }
+  enableMotor();
+  digitalWrite(dirPin, accelX > 0 ? HIGH : LOW);
+  stepsRemaining = (int)map((long)(abs(accelX) * 100), (long)(TILT_DEADZONE * 100), 980, 1, MAX_STEPS);
+  stepsRemaining = constrain(stepsRemaining, 1, MAX_STEPS);
+}
+
+void tickStepper() {
+  if (stepsRemaining == 0) return;
+  unsigned long now = micros();
+  if (now - lastStepTime < STEP_DELAY_US) return; 
+  lastStepTime = now;
+
+  if (!stepPinHigh) {
+    digitalWrite(stepPin, HIGH);
+    stepPinHigh = true;
+  } else {
+    digitalWrite(stepPin, LOW);
+    stepPinHigh = false;
+    stepsRemaining--; 
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+// SETUP
+// ════════════════════════════════════════════════════════════
+void setup() {
+  Serial.begin(115200);
+  Wire.begin();
+
+  // 1. Setup Stepper
+  pinMode(stepPin, OUTPUT);
+  pinMode(dirPin,  OUTPUT);
+  pinMode(enPin,   OUTPUT);
+  disableMotor();
+
+  // 2. Setup IMU
+  Serial.println("Initialising MPU6050...");
+  if (!initIMU()) {
+    Serial.println("Failed to find MPU6050 chip");
+  }
+
+  // 3. Setup Thumb Servo (Potentiometer)
+  thumbServo.attach(potServoPin);
+  thumbServo.write(SERVO_UNBENT);
+
+  // 4. Setup Finger Servos (Flex Sensors)
+  for (int i = 0; i < NUM_CONNECTIONS; i++) {
+    pinMode(FLEX_PINS[i], INPUT);
+    flexServos[i].attach(SERVO_PINS[i]);
+    flexServos[i].write(CALIBRATION[i][2]); 
+  }
+
+  Serial.println("Master Setup complete.\n");
+}
+
+// ════════════════════════════════════════════════════════════
+// MAIN LOOP
+// ════════════════════════════════════════════════════════════
+void loop() {
+  unsigned long nowMicros = micros();
+  unsigned long nowMillis = millis();
+
+  // ──────────────────────────────────────────────────────────
+  // A. ALWAYS TICK STEPPER (Must run without delays)
+  // ──────────────────────────────────────────────────────────
+  tickStepper();
+
+  // ──────────────────────────────────────────────────────────
+  // B. IMU UPDATES (Every 2ms)
+  // ──────────────────────────────────────────────────────────
+  if (nowMicros - lastIMUTime >= IMU_INTERVAL_US) {
+    lastIMUTime = nowMicros;
+
+    sensors_event_t a, g, temp;
+    if (!mpu.getEvent(&a, &g, &temp)) {
+      recoverI2C();
+      initIMU();
+    } else {
+      queueSteps(g.gyro.x);
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────
+  // C. POTENTIOMETER & FLEX SENSORS UPDATES (Every 50ms)
+  // ──────────────────────────────────────────────────────────
+  if (nowMillis - lastAnalogTime >= 50) {
+    lastAnalogTime = nowMillis;
+
+    // -- 1. Update Thumb (Potentiometer) --
+    int potValue = analogRead(potPin);
+    int targetAngle = map(potValue, POT_UNBENT, POT_BENT, SERVO_UNBENT, SERVO_BENT);
+    targetAngle = (int)(targetAngle * SERVO_MULTIPLIER);
+    targetAngle = constrain(targetAngle, 0, 180);
+    thumbServo.write(targetAngle);
+
+    // -- 2. Update Fingers (Flex Sensors) --
+    for (int i = 0; i < NUM_CONNECTIONS; i++) {
+      int adcVal = analogRead(FLEX_PINS[i]);
+      float vOut = adcVal * VCC / 1023.0;
+      if (vOut <= 0.0) vOut = 0.001; 
+      float resistance = R_DIV * (VCC / vOut - 1.0);
+
+      float flexTargetAngle = map(resistance, CALIBRATION[i][0], CALIBRATION[i][1], CALIBRATION[i][2], CALIBRATION[i][3]);
+      flexTargetAngle = constrain(flexTargetAngle, CALIBRATION[i][2], CALIBRATION[i][3]);
+      flexServos[i].write(flexTargetAngle);
+    }
+  }
+}
