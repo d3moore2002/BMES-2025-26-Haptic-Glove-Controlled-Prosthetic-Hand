@@ -1,0 +1,199 @@
+#include <Servo.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+#include <Wire.h>
+
+Adafruit_MPU6050 mpu;
+
+Servo myservo;
+Servo myservo2;
+Servo myservo3;
+Servo myservo4;
+Servo myservo5;
+Servo myservo6; // pot
+Servo myservo7; // imu wrist
+
+const int FLEX_PIN  = A0;
+const int FLEX_PIN2 = A1;
+const int FLEX_PIN3 = A2;
+const int FLEX_PIN4 = A3;
+const int FLEX_PIN5 = A4;
+const int potPin    = A15;
+
+const float VCC   = 4.98;
+const float R_DIV = 10000.0;
+
+const float STRAIGHT_RESISTANCE  = 1700;
+const float BEND_RESISTANCE      = 700;
+const float STRAIGHT_RESISTANCE2 = 700;
+const float BEND_RESISTANCE2     = 320;
+const float STRAIGHT_RESISTANCE3 = 1400;
+const float BEND_RESISTANCE3     = 900;
+const float STRAIGHT_RESISTANCE4 = 2300;
+const float BEND_RESISTANCE4     = 700;
+const float STRAIGHT_RESISTANCE5 = 1300;
+const float BEND_RESISTANCE5     = 800;
+
+const int   stepPin        = 11;
+const int   dirPin         = 12;
+const int   enPin          = 15;
+const int   STEP_DELAY_US  = 500;
+const int   MAX_STEPS      = 400;
+const float TILT_DEADZONE  = 0.8;
+const unsigned long IMU_INTERVAL_US = 2000;
+
+int  stepsRemaining = 0;
+bool stepPinHigh    = false;
+unsigned long lastStepTime = 0;
+unsigned long lastIMUTime  = 0;
+
+int lastPotAngle = 0; // added for pot deadband
+
+float readAngle(int pin, float straightR, float bendR) {
+  int adc     = analogRead(pin);
+  float v     = adc * VCC / 1023.0;
+  float r     = R_DIV * (VCC / v - 1.0);
+  float angle = map(r, straightR, bendR, 0, 90);
+  Serial.println("Pin " + String(pin) + " | R: " + String(r) + " ohms | Angle: " + String(angle) + " deg");
+  return angle;
+}
+
+bool initIMU() {
+  if (!mpu.begin()) return false;
+  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setGyroRange(MPU6050_RANGE_500_DEG);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+  return true;
+}
+
+void recoverI2C() {
+  pinMode(SCL, OUTPUT);
+  for (int i = 0; i < 9; i++) {
+    digitalWrite(SCL, HIGH); delayMicroseconds(5);
+    digitalWrite(SCL, LOW);  delayMicroseconds(5);
+  }
+  Wire.end();
+  delay(50);
+  Wire.begin();
+}
+
+void enableMotor()  { digitalWrite(enPin, LOW);  }
+void disableMotor() { digitalWrite(enPin, HIGH); }
+
+void queueSteps(float accelX) {
+  if (abs(accelX) < TILT_DEADZONE) {
+    stepsRemaining = 0;
+    disableMotor();
+    return;
+  }
+  enableMotor();
+  digitalWrite(dirPin, accelX > 0 ? HIGH : LOW);
+  stepsRemaining = (int)map((long)(abs(accelX) * 100),
+                            (long)(TILT_DEADZONE * 100), 980,
+                            1, MAX_STEPS);
+  stepsRemaining = constrain(stepsRemaining, 1, MAX_STEPS);
+}
+
+void tickStepper() {
+  if (stepsRemaining == 0) return;
+  unsigned long now = micros();
+  if (now - lastStepTime < STEP_DELAY_US) return;
+  lastStepTime = now;
+
+  if (!stepPinHigh) {
+    digitalWrite(stepPin, HIGH);
+    stepPinHigh = true;
+  } else {
+    digitalWrite(stepPin, LOW);
+    stepPinHigh = false;
+    stepsRemaining--;
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin();
+
+  pinMode(FLEX_PIN,  INPUT);
+  pinMode(FLEX_PIN2, INPUT);
+  pinMode(FLEX_PIN3, INPUT);
+  pinMode(FLEX_PIN4, INPUT);
+  pinMode(FLEX_PIN5, INPUT);
+
+  myservo.attach(2);   myservo.write(0);
+  myservo2.attach(3);  myservo2.write(0);
+  myservo3.attach(4);  myservo3.write(0);
+  myservo4.attach(5);  myservo4.write(0);
+  myservo5.attach(6);  myservo5.write(0);
+  myservo6.attach(7);  myservo6.write(0); // pot
+  myservo7.attach(8);  myservo7.write(90); // imu wrist
+
+  pinMode(stepPin, OUTPUT);
+  pinMode(dirPin,  OUTPUT);
+  pinMode(enPin,   OUTPUT);
+  disableMotor();
+
+  Serial.println("Initialising MPU6050...");
+  if (!initIMU()) {
+    Serial.println("Failed to find MPU6050 chip");
+    while (1) delay(10);
+  }
+  Serial.println("Setup complete.\n");
+  delay(100);
+}
+
+void loop() {
+  // Flex sensors → finger servos
+  float a1 = readAngle(FLEX_PIN,  STRAIGHT_RESISTANCE,  BEND_RESISTANCE);
+  float a2 = readAngle(FLEX_PIN2, STRAIGHT_RESISTANCE2, BEND_RESISTANCE2);
+  float a3 = readAngle(FLEX_PIN3, STRAIGHT_RESISTANCE3, BEND_RESISTANCE3);
+  float a4 = readAngle(FLEX_PIN4, STRAIGHT_RESISTANCE4, BEND_RESISTANCE4);
+  float a5 = readAngle(FLEX_PIN5, STRAIGHT_RESISTANCE5, BEND_RESISTANCE5);
+  Serial.println();
+
+  myservo.write(constrain((int)(a1 * 2), 0, 180));
+  myservo2.write(constrain((int)(a2 * 2), 0, 180));
+  myservo3.write(constrain((int)(a3 * 2), 0, 180));
+  myservo4.write(constrain((int)(a4 * 2), 0, 180));
+  myservo5.write(constrain((int)(a5 * 2), 0, 180));
+
+  // IMU → wrist servo
+  sensors_event_t a, g, temp;
+  mpu.getEvent(&a, &g, &temp);
+  float wristAngle = map(-a.acceleration.z * 100, -1000, 1000, 180, 0);
+  wristAngle = constrain(wristAngle, 0, 180);
+  myservo7.write(wristAngle);
+  Serial.println("Wrist: " + String(wristAngle));
+
+  // Potentiometer → rotation servo (averaged + deadband)
+  int potSum = 0;
+  for (int i = 0; i < 10; i++) {
+    potSum += analogRead(potPin);
+    delay(2);
+  }
+  int potValue = potSum / 10;
+  int potAngle = map(potValue, 0, 1023, 0, 180);
+  if (abs(potAngle - lastPotAngle) > 2) {
+    myservo6.write(potAngle);
+    lastPotAngle = potAngle;
+  }
+
+  // IMU → stepper (non-blocking)
+  unsigned long now = micros();
+  if (now - lastIMUTime >= IMU_INTERVAL_US) {
+    lastIMUTime = now;
+    sensors_event_t a2, g2, temp2;
+    if (!mpu.getEvent(&a2, &g2, &temp2)) {
+      Serial.println("IMU read failed — recovering...");
+      recoverI2C();
+      if (!initIMU()) Serial.println("Re-init failed");
+      return;
+    }
+    Serial.print("gyroX: ");
+    Serial.println(g2.gyro.x, 3);
+    queueSteps(g2.gyro.x);
+  }
+
+  tickStepper();
+  delay(500);
+}
