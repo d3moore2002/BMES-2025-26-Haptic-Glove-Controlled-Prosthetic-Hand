@@ -161,7 +161,7 @@ void loop() {
   // IMU → wrist servo
   sensors_event_t a, g, temp;
   mpu.getEvent(&a, &g, &temp);
-  float wristAngle = map(a.acceleration.z * 100, -3000, 3000, 180, 0); // was -1000,1000; narrower = less sensitive
+  float wristAngle = map(a.acceleration.z * 100, -500, 500, 180, 0); // was -1000,1000; narrower = less sensitive
   wristAngle = constrain(wristAngle, 0, 180);
   if (abs(wristAngle - lastWristAngle) > 5) { // deadband: ignore changes < 5 degrees
     myservo7.write(wristAngle);
