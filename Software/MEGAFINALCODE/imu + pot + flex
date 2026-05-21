@@ -22,6 +22,7 @@ const int potPin    = A15;
 
 const float VCC   = 4.98;
 const float R_DIV = 10000.0;
+int lastWristAngle = 90;
 
 const float STRAIGHT_RESISTANCE  = 1700;
 const float BEND_RESISTANCE      = 700;
@@ -111,7 +112,7 @@ void tickStepper() {
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(9600);
   Wire.begin();
 
   pinMode(FLEX_PIN,  INPUT);
@@ -160,10 +161,12 @@ void loop() {
   // IMU → wrist servo
   sensors_event_t a, g, temp;
   mpu.getEvent(&a, &g, &temp);
-  float wristAngle = map(-a.acceleration.z * 100, -1000, 1000, 180, 0);
+  float wristAngle = map(a.acceleration.z * 100, -3000, 3000, 180, 0); // was -1000,1000; narrower = less sensitive
   wristAngle = constrain(wristAngle, 0, 180);
-  myservo7.write(wristAngle);
-  Serial.println("Wrist: " + String(wristAngle));
+  if (abs(wristAngle - lastWristAngle) > 5) { // deadband: ignore changes < 5 degrees
+    myservo7.write(wristAngle);
+    lastWristAngle = wristAngle;
+  }
 
   // Potentiometer → rotation servo (averaged + deadband)
   int potSum = 0;
@@ -195,5 +198,5 @@ void loop() {
   }
 
   tickStepper();
-  delay(500);
+  delay(100);
 }
