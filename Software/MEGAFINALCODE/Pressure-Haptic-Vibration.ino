@@ -69,7 +69,7 @@ void updateMotor(Adafruit_DRV2605 &d, uint8_t muxCh, uint8_t sensorPin)  {
   selectMuxChannel(muxCh); // aim I2C at this driver
   int raw = analogRead(sensorPin);
   int constrained = constrain(raw, 0, 820);
-  uint8_t effect = map(constrained, 0, 820, 0, 117);
+  uint8_t effect = map(constrained, 0, 820, 0, 140);
 
   if (raw > PRESSURE_THRESHOLD) {
     d.setWaveform(0, effect);
@@ -100,7 +100,7 @@ void setup(){
 
 
   Serial.println("Setup Complete.\n");
-  delay(100);
+  delay(10);
 }
 
 // ════════════════════════════════════════════════════════════
@@ -116,6 +116,6 @@ void loop(){
       updateMotor(drv[i], drvMuxCh[i], pressurePin[i]);
     }
     selectMuxChannel(-1); // idle: disable all channels to free I2C bus
-    delay(100);
+    delay(10);
   }
   
